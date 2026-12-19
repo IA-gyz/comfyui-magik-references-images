@@ -1,7 +1,7 @@
 """Magik References Images (4 / 6 / 8 / 9 ports): node registration.
 
 All behaviour lives in magik_references_images_.py. Importing it also registers the
-/magik/4-references/* HTTP routes. The frontend extension is served from ./web.
+/magik/references-images/* HTTP routes. The frontend extension is served from ./web.
 """
 from .magik_references_images_ import (
     Magik4ReferencesImages,

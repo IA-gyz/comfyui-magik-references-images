@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-magik-references-images"
-version = "1.0.0"
+version = "1.1.0"
 description = 'Magik References Images'
 authors = [{name = "IA-gyz"}]
 license = {text = "MIT"}

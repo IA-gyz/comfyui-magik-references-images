@@ -22,10 +22,18 @@ The panel is grouped into sections, top to bottom: the **collection title**, a *
 ## Install / update
 
 ```
-ComfyUI/custom_nodes/Magik_4_References_Images/
+ComfyUI/custom_nodes/comfyui-magik-references-images/
 ├── __init__.py                    registration only
 ├── magik_references_images_.py    nodes, validation, HTTP routes, preset database
-├── web/references.js              frontend extension
+├── web/
+│   ├── references.js              extension entry: panel, outputs, collection, viewer wiring
+│   ├── presets.js                 presets section: favourites, gallery, export/import
+│   ├── viewer.js                  full-size image viewer dialog
+│   ├── queue.js                   "Randomize on queue" submission hook
+│   ├── util.js                    backend communication helpers
+│   ├── core.js                    pure shared helpers (no ComfyUI imports)
+│   └── styles.js                  panel stylesheet
+├── tests/                         backend (unittest) and frontend (node) tests
 └── README.md
 ```
 
@@ -112,11 +120,13 @@ Besides widget values (pool, selections, pins, title, description) and the toggl
 
 | What | Where |
 |---|---|
-| Presets | `<ComfyUI user dir>/magik_4_references_images/presets.sqlite3` |
-| Uploaded images | `input/magik_4_references/uploads/` |
-| Folder-loaded images | `input/magik_4_references/folders/` |
-| Imported images | `input/magik_4_references/imported/` |
-| Connected-input snapshots | `input/magik_4_references/snapshots/` |
+| Presets | `<ComfyUI user dir>/magik_references_images/presets.sqlite3` |
+| Uploaded images | `input/magik_references_images/uploads/` |
+| Folder-loaded images | `input/magik_references_images/folders/` |
+| Imported images | `input/magik_references_images/imported/` |
+| Connected-input snapshots | `input/magik_references_images/snapshots/` |
+
+The storage folders and the preset database were renamed from `magik_4_references` / `magik_4_references_images` to `magik_references_images`. An existing preset database in the old user-directory location is migrated automatically on first start.
 
 Back up the database and the first four folders. Uploaded, folder and imported files are named after their content hash and are never deleted by the node.
 
@@ -144,6 +154,7 @@ The **ComfyUI server** folder option can read any image file the server can. Req
 ## Compatibility and upgrading
 
 - Class IDs `Magik4ReferencesImages`, `Magik6ReferencesImages`, `Magik8ReferencesImages` and `Magik9ReferencesImages` are unchanged; display names are *Magik N References Images*. The nodes use ComfyUI's classic (V1) node API.
+- The storage folder names changed as described in [Storage](#storage-limits-and-configuration), and the HTTP route prefix moved from `/magik/4-references/` to `/magik/references-images/`. Presets and images written by older versions keep working: the database migrates on first start, and files are content-addressed by hash, independent of their folder.
 - The saved widget order never changes, so older workflows load as before. `title`, `description` and `pinned_outputs` are optional inputs, so API-format workflows saved before they existed still validate.
 - The preset database gains a `favorite` column automatically on first start; existing presets are untouched and start as non-favourites. Overwriting a preset now updates it in place, which is what lets it keep its favourite position.
 - Restoring an old workflow adds any missing `description` / `Name` output and removes input sockets beyond the node's port count.
@@ -162,11 +173,19 @@ The **ComfyUI server** folder option can read any image file the server can. Req
 
 ## HTTP endpoints (reference)
 
-All under `/magik/4-references/`: `presets` (GET list, POST save), `presets/manage` (POST rename / delete / favorite / reorder_favorites), `presets/export` (GET), `presets/import` (POST), `thumbnail` (GET), `folder` (POST), `upload` (POST). Thumbnails are cached: files under `magik_4_references/` for a year (their names are content hashes), your own input files via ETag revalidation.
+All under `/magik/references-images/`: `presets` (GET list, POST save), `presets/manage` (POST rename / delete / favorite / reorder_favorites), `presets/export` (GET), `presets/import` (POST), `thumbnail` (GET), `folder` (POST), `upload` (POST). Thumbnails are cached: files under `magik_references_images/` for a year (their names are content hashes), your own input files via ETag revalidation.
 
-## Testing status
+## Tests
 
-Automated checks cover the Python side (against real Pillow, NumPy and aiohttp, with stubs for Torch, `folder_paths` and the server) and the frontend (a simulated DOM with a stubbed ComfyUI). They include before/after comparisons for each fix. **A live ComfyUI session has not been tested.** Worth checking by eye after installing:
+`tests/` ships an automated suite. Run everything from the pack directory with the dev environment's Python (unittest and node, no extra packages):
+
+```
+.dev-comfyui/dev-venv/bin/python tests/run_all.py
+```
+
+- **Backend** (`tests/test_*.py`, unittest): real Pillow, NumPy, aiohttp and Torch, with stubs for `folder_paths` and `server`. Covers path validation, input/output contracts, `VALIDATE_INPUTS` / `IS_CHANGED`, execution results (file references, connected inputs, empty outputs, tensor independence), the preset database (CRUD, favourites, legacy migration), snapshot retention, archive export/import, folder loading, upload storage, thumbnail rendering and route registration.
+- **Frontend** (`tests/js/*.test.mjs`, run under `node`): the pure helpers, the queue-submission hook, and an integration smoke test that builds the panel against a stubbed ComfyUI app/api and a minimal DOM (node creation, workflow restore, removal).
+- **A live ComfyUI session has not been tested.** Worth checking by eye after installing:
 
 1. Nodes 2.0: none of the internal data fields should appear as editable widgets, and no stray socket dots should appear.
 2. The panel sizes itself correctly (the node height follows the content).
@@ -177,6 +196,10 @@ Automated checks cover the Python side (against real Pillow, NumPy and aiohttp, 
 7. Favorites: star two presets, click a chip to load it, drag one chip onto another to reorder, reload the page and check the order stays.
 
 ## Recent changes
+
+- **Renamed:** the storage folders and the preset database directory to `magik_references_images` (an existing `magik_4_references_images` database is migrated on first start), and the HTTP route prefix to `/magik/references-images/`. Class IDs and the saved widget order are unchanged.
+- **Modularized frontend:** `web/references.js` is split into `presets.js`, `viewer.js`, `queue.js`, `util.js`, `core.js` and `styles.js`; behaviour is unchanged.
+- **Tests:** added the backend and frontend suites under `tests/` (see [Tests](#tests)).
 
 - **Redesigned UI:** sectioned layout with a readable title and a status bar, a toolbar with the hint on its own line and Undo before Redo, checkboxes beside their labels, a card grid that adapts to the node width, compact two-row card headers, a collapsible Presets section, primary / danger button styles, visible focus rings, and a viewer that shows the resolution.
 - **Added:** **Favorites** (a curated, draggable one-click preset strip, shared by all nodes and included in ZIP exports), preset ◀ ▶ (load previous / next), per-output resolution, UI state kept across reloads, `MAGIK_*` configuration, clearer errors when the backend is stale.

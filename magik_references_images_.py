@@ -76,7 +76,9 @@ def snapshot_connected_image(tensor):
         return ''
 
 
-SNAPSHOT_SUBFOLDER = 'magik_4_references/snapshots'
+STORAGE_ROOT = 'magik_references_images'  # subfolder under the ComfyUI input and user directories
+LEGACY_USER_DIR = 'magik_4_references_images'  # pre-rename preset database directory; migrated on first start
+SNAPSHOT_SUBFOLDER = STORAGE_ROOT + '/snapshots'
 _last_prune = 0.0
 
 
@@ -137,7 +139,15 @@ def touch_snapshots(paths):
 
 
 def database():
-    root = Path(folder_paths.get_user_directory()) / 'magik_4_references_images'
+    root = Path(folder_paths.get_user_directory()) / STORAGE_ROOT
+    legacy = root.with_name(LEGACY_USER_DIR)
+    if legacy.is_dir() and not root.exists():
+        # One-time migration so presets written by older versions are kept.
+        try:
+            legacy.rename(root)
+            logging.info('Magik References: migrated the preset database from %s to %s.', LEGACY_USER_DIR, STORAGE_ROOT)
+        except OSError as exc:
+            logging.warning('Magik References: could not migrate %s to %s (%s).', LEGACY_USER_DIR, STORAGE_ROOT, exc)
     root.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(root / 'presets.sqlite3', timeout=15)
     db.execute('CREATE TABLE IF NOT EXISTS presets (name TEXT PRIMARY KEY, images TEXT NOT NULL)')
@@ -395,7 +405,7 @@ def _manage_preset(data):
 
 # SQLite calls block, so every handler hands its database work to a worker thread
 # (a locked database used to freeze the whole ComfyUI server for up to 15 seconds).
-@routes.get('/magik/4-references/presets')
+@routes.get('/magik/references-images/presets')
 async def list_presets(request):
     query = request.query.get('q', '').casefold()
     try:
@@ -404,7 +414,7 @@ async def list_presets(request):
         return web.json_response({'error': f'Preset database error: {exc}'}, status=500)
 
 
-@routes.post('/magik/4-references/presets')
+@routes.post('/magik/references-images/presets')
 async def save_preset(request):
     try:
         data = await request.json()
@@ -417,7 +427,7 @@ async def save_preset(request):
         return web.json_response({'error': f'Preset database error: {exc}'}, status=500)
 
 
-@routes.post('/magik/4-references/presets/manage')
+@routes.post('/magik/references-images/presets/manage')
 async def manage_preset(request):
     try:
         data = await request.json()
@@ -478,7 +488,7 @@ def cached_thumbnail(path, stat):
     return body
 
 
-@routes.get('/magik/4-references/thumbnail')
+@routes.get('/magik/references-images/thumbnail')
 async def thumbnail(request):
     value = request.query.get('image', '')
     try:
@@ -486,9 +496,9 @@ async def thumbnail(request):
         stat = path.stat()
     except (ValueError, OSError):
         return web.json_response({'error': 'Image unavailable.'}, status=404)
-    # Files under magik_4_references/ are named after their content hash, so they can never change;
+    # Files under magik_references_images/ are named after their content hash, so they can never change;
     # anything else (a user's own input file) is revalidated cheaply through the ETag.
-    content_addressed = value.replace('\\', '/').startswith('magik_4_references/')
+    content_addressed = value.replace('\\', '/').startswith(STORAGE_ROOT + '/')
     headers = {'ETag': f'"{stat.st_mtime_ns:x}-{stat.st_size:x}-{THUMBNAIL_VERSION}"',
                'Cache-Control': 'public, max-age=31536000, immutable' if content_addressed else 'private, no-cache'}
     if request.headers.get('If-None-Match') == headers['ETag']:
@@ -597,7 +607,7 @@ def import_presets(payload):
                     # Use only a content-addressed local filename; never extract ZIP paths.
                     with Image.open(io.BytesIO(data)) as source:
                         suffix = image_suffix(source.format) or '.img'
-                    relative = 'magik_4_references/imported/' + hashlib.sha256(data).hexdigest() + suffix
+                    relative = STORAGE_ROOT + '/imported/' + hashlib.sha256(data).hexdigest() + suffix
                     staged[key] = (relative, data)
                 paths.append(staged[key][0])
             validated.append((name.strip(), paths, outputs, title, description, excluded, favorite))
@@ -637,7 +647,7 @@ def import_presets(payload):
     return names
 
 
-@routes.get('/magik/4-references/presets/export')
+@routes.get('/magik/references-images/presets/export')
 async def export_archive(request):
     try:
         data = await asyncio.to_thread(export_presets, request.query.get('name'))
@@ -647,7 +657,7 @@ async def export_archive(request):
         return web.json_response({'error': str(exc)}, status=400)
 
 
-@routes.post('/magik/4-references/presets/import')
+@routes.post('/magik/references-images/presets/import')
 async def import_archive(request):
     try:
         reader = await request.multipart()
@@ -725,7 +735,7 @@ def load_server_folder(value, limit=MAX_SLOTS, unrestricted=False):
             with path.open('rb') as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                     digest.update(chunk)
-            relative = 'magik_4_references/folders/' + digest.hexdigest() + path.suffix.lower()
+            relative = STORAGE_ROOT + '/folders/' + digest.hexdigest() + path.suffix.lower()
             destination = Path(folder_paths.get_input_directory()) / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             if not destination.exists():
@@ -743,7 +753,7 @@ def load_server_folder(value, limit=MAX_SLOTS, unrestricted=False):
     return {'images': images, 'failed': len(errors), 'errors': errors[:3], 'skipped': len(candidates) - attempted}
 
 
-@routes.post('/magik/4-references/folder')
+@routes.post('/magik/references-images/folder')
 async def folder_import(request):
     try:
         data = await request.json()
@@ -757,7 +767,7 @@ async def folder_import(request):
 MAX_IMAGE_UPLOAD = 64 * 1024 * 1024
 
 
-def store_uploaded_image(payload, subfolder='magik_4_references/uploads'):
+def store_uploaded_image(payload, subfolder=STORAGE_ROOT + '/uploads'):
     if not payload:
         raise ValueError('The uploaded image is empty.')
     if len(payload) > MAX_IMAGE_UPLOAD:
@@ -792,7 +802,7 @@ def store_uploaded_image(payload, subfolder='magik_4_references/uploads'):
     return {'name': name, 'subfolder': subfolder, 'type': 'input'}
 
 
-@routes.post('/magik/4-references/upload')
+@routes.post('/magik/references-images/upload')
 async def upload_reference(request):
     try:
         reader = await request.multipart()
