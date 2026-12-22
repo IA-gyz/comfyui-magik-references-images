@@ -653,6 +653,8 @@ async def export_archive(request):
         data = await asyncio.to_thread(export_presets, request.query.get('name'))
         return web.Response(body=data, content_type='application/zip', headers={
             'Content-Disposition': 'attachment; filename="Magik_References_Presets.zip"'})
+    except sqlite3.Error as exc:
+        return web.json_response({'error': f'Preset database error: {exc}'}, status=500)
     except (ValueError, OSError) as exc:
         return web.json_response({'error': str(exc)}, status=400)
 
@@ -674,6 +676,8 @@ async def import_archive(request):
                 raise ValueError('Archive exceeds 64 MiB.')
         names = await asyncio.to_thread(import_presets, bytes(payload))
         return web.json_response({'names': names, 'count': len(names)})
+    except sqlite3.Error as exc:
+        return web.json_response({'error': f'Preset database error: {exc}'}, status=500)
     except (ValueError, TypeError, AttributeError, KeyError, OSError, zipfile.BadZipFile, RuntimeError, Image.DecompressionBombError) as exc:
         return web.json_response({'error': str(exc)}, status=400)
 
@@ -822,6 +826,10 @@ async def upload_reference(request):
                 return web.json_response({'error': 'Image exceeds the 64 MiB upload limit.'}, status=413)
         result = await asyncio.to_thread(store_uploaded_image, bytes(payload))
         return web.json_response(result)
+    except (KeyError, AssertionError):
+        # request.multipart(): KeyError without a Content-Type header, AssertionError
+        # for non-multipart types (aiohttp/multipart.py:719-724).
+        return web.json_response({'error': 'Expected a multipart image upload.'}, status=400)
     except (ValueError, TypeError, Image.DecompressionBombError, Image.UnidentifiedImageError) as exc:
         return web.json_response({'error': f'Could not read the image: {exc}'}, status=400)
     except OSError as exc:

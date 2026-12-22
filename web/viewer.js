@@ -2,7 +2,7 @@
 import { element } from './core.js';
 import { fullImage } from './util.js';
 
-export function createViewer() {
+export function createViewer(fields) {
                 let viewer = null;
                 const closeViewer = () => { viewer?.remove(); viewer = null; };
                 const openViewer = (path, index, label = '') => {

@@ -60,11 +60,12 @@ export function createPresetsSection(ctx) {
                     gallery.replaceChildren();
                     if (!presetsVisible) { scheduleFit(); return; }
                     for (const preset of presets) {
+                        const images = preset.images || [];
                         const card = element('button', gallery); card.className = `preset${select.value === preset.name ? ' active' : ''}`;
-                        element('div', card, `${preset.favorite > 0 ? '★ ' : ''}${preset.name} · ${preset.images.length} images`);
+                        element('div', card, `${preset.favorite > 0 ? '★ ' : ''}${preset.name} · ${images.length} images`);
                         const strip = element('div', card); strip.className = 'mini'; strip.style.gridTemplateColumns = `repeat(${portCount === 9 ? 3 : portCount === 8 ? 4 : portCount === 6 ? 3 : 2},minmax(0,1fr))`;
-                        const key = JSON.stringify([preset.name, preset.images]);
-                        if (!presetSamples.has(key)) presetSamples.set(key, randomSample([...new Set(preset.images.filter(Boolean))], portCount));
+                        const key = JSON.stringify([preset.name, images]);
+                        if (!presetSamples.has(key)) presetSamples.set(key, randomSample([...new Set(images.filter(Boolean))], portCount));
                         const sampled = presetSamples.get(key);
                         Array.from({length: portCount}, (_, i) => sampled[i] || '').forEach((path, i) => { const cell = element('div', strip); cell.className = 'preset-cell'; const img = element('img', cell); img.alt = path ? `Random image ${i + 1}` : 'Empty'; img.loading = 'lazy'; if (path) img.src = thumb(path); });
                         card.onclick = () => { select.value = preset.name; name.value = preset.name; drawGallery(); };
@@ -77,7 +78,7 @@ export function createPresetsSection(ctx) {
                     try {
                         const data = await request(`${PRESET_BASE}?${new URLSearchParams({q: search.value})}`);
                         if (seq !== sequence || isRemoved()) return;
-                        presets = data.presets; favorites = data.favorites || []; presetSamples.clear(); select.replaceChildren();
+                        presets = data.presets || []; favorites = data.favorites || []; presetSamples.clear(); select.replaceChildren();
                         if (!presets.length) { const option = element('option', select, 'No matching presets'); option.value = ''; }
                         for (const preset of presets) { const option = element('option', select, preset.name); option.value = preset.name; }
                         const wanted = pendingPreset ?? selected; pendingPreset = null;
@@ -110,9 +111,11 @@ export function createPresetsSection(ctx) {
                     try {
                         const body = new FormData(); body.append('archive', importPicker.files[0]);
                         const result = await request(`${PRESET_BASE}/import`, {method: 'POST', body});
-                        search.value = ''; await fetchPresets();
-                        if (result.names.length) { select.value = result.names[0]; name.value = result.names[0]; drawGallery(); }
-                        message(`Imported ${result.count} preset(s). Existing names are kept; duplicates receive a numbered suffix.`);
+                        search.value = '';
+                        const names = result.names || [];
+                        if (names.length) { pendingPreset = names[0]; name.value = names[0]; }
+                        await fetchPresets();
+                        message(`Imported ${result.count ?? names.length} preset(s). Existing names are kept; duplicates receive a numbered suffix.`);
                     } catch (error) { message(error.message, true); }
                     finally { importButton.disabled = false; importPicker.value = ''; }
                 };
@@ -146,9 +149,10 @@ export function createPresetsSection(ctx) {
                     try { await post(`${PRESET_BASE}/manage`, {action: 'reorder_favorites', names}); await fetchPresets(); }
                     catch (error) { message(error.message, true); }
                 };
-                const useFavorite = preset => {
-                    if ([...select.options].some(option => option.value === preset.name)) select.value = preset.name;
-                    applyPreset(preset); persistUi(); syncStar(); drawGallery();
+                const useFavorite = async name => {
+                    if ([...select.options].some(option => option.value === name)) select.value = name;
+                    await loadPresetByName(name);
+                    persistUi(); syncStar(); drawGallery();
                 };
                 function drawFavorites() {
                     favList.replaceChildren();
@@ -158,18 +162,19 @@ export function createPresetsSection(ctx) {
                     }
                     const active = lastLoaded ?? select.value;
                     for (const preset of favorites) {
+                        const images = preset.images || [];
                         const chip = element('div', favList); chip.className = `fav${preset.name === active ? ' active' : ''}`;
                         chip.draggable = true; chip.tabIndex = 0; chip.setAttribute('role', 'button');
-                        chip.title = `${preset.name} \u00b7 ${preset.images.length} images \u2014 click to load, drag to reorder`;
-                        const first = preset.images.find(Boolean);
+                        chip.title = `${preset.name} \u00b7 ${images.length} images \u2014 click to load, drag to reorder`;
+                        const first = images.find(Boolean);
                         if (first) { const img = element('img', chip); img.loading = 'lazy'; img.alt = ''; img.src = thumb(first); }
                         else element('span', chip, '\u2205').className = 'fav-empty';
                         element('span', chip, preset.name).className = 'fav-name';
                         const unstar = element('button', chip, '★'); unstar.className = 'fav-unstar';
                         unstar.title = 'Remove from Favorites'; unstar.setAttribute('aria-label', `Remove ${preset.name} from Favorites`);
                         unstar.onclick = event => { event.stopPropagation(); setFavorite(preset.name, false); };
-                        chip.onclick = () => useFavorite(preset);
-                        chip.onkeydown = event => { if (event.target === chip && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); useFavorite(preset); } };
+                        chip.onclick = () => useFavorite(preset.name);
+                        chip.onkeydown = event => { if (event.target === chip && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); useFavorite(preset.name); } };
                         chip.ondragstart = event => { event.dataTransfer.setData(FAVORITE_MIME, preset.name); event.dataTransfer.effectAllowed = 'move'; };
                         chip.ondragover = event => { if (event.dataTransfer?.types?.includes(FAVORITE_MIME)) { event.preventDefault(); chip.classList.add('drop'); } };
                         chip.ondragleave = () => chip.classList.remove('drop');
@@ -184,22 +189,41 @@ export function createPresetsSection(ctx) {
                 select.addEventListener('change', () => { lastLoaded = null; syncStar(); drawFavorites(); });
                 reload.onclick = fetchPresets;
                 const applyPreset = preset => {
+                    const images = preset.images || [];
                     undoStack.length = redoStack.length = 0; resetCycle();
-                    node.properties.magik_excluded_images = (preset.excluded || []).map(index => preset.images[index]).filter(Boolean);
-                    setCount(preset.images.length);
-                    fields.forEach((field, i) => { field.value = preset.images[i] || ''; });
-                    outputs.forEach((field, i) => { field.value = preset.outputs?.[i] ?? (i < preset.images.length ? i + 1 : 0); });
+                    node.properties.magik_excluded_images = (preset.excluded || []).map(index => images[index]).filter(Boolean);
+                    setCount(images.length);
+                    fields.forEach((field, i) => { field.value = images[i] || ''; });
+                    outputs.forEach((field, i) => { field.value = preset.outputs?.[i] ?? (i < images.length ? i + 1 : 0); });
                     titleField.value = preset.title || ''; titleInput.value = titleField.value;
                     descriptionField.value = preset.description || ''; descriptionInput.value = descriptionField.value;
                     name.value = preset.name; lastLoaded = preset.name; refresh(); drawFavorites(); message(`Preset loaded: ${preset.name}`);
                 };
-                load.onclick = () => { const preset = presets.find(p => p.name === select.value); if (preset) applyPreset(preset); };
+                // Apply revalidates against the server: a preset renamed or deleted
+                // in another tab must not apply from the stale cached list (audit P4-3).
+                const loadPresetByName = async name => {
+                    if (!name) return;
+                    load.disabled = true;
+                    try {
+                        const data = await request(`${PRESET_BASE}?${new URLSearchParams({q: search.value})}`);
+                        const fresh = (data.presets || []).find(preset => preset.name === name);
+                        if (!fresh) {
+                            await fetchPresets();
+                            message(`Preset "${name}" no longer exists (renamed or deleted).`, true);
+                            return;
+                        }
+                        applyPreset(fresh);
+                    } catch (error) { message(error.message, true); }
+                    finally { load.disabled = !presets.length; }
+                };
+                load.onclick = () => loadPresetByName(select.value);
                 rename.onclick = async () => {
                     try {
                         const old = select.value, next = name.value.trim();
                         if (old === next) { message('Enter the new name in the preset name field, then click Rename.'); return; }
                         await post(`${PRESET_BASE}/manage`, {action: 'rename', name: old, new_name: next});
-                        await fetchPresets(); select.value = next; drawGallery(); message(`Preset renamed to ${next}.`);
+                        pendingPreset = next;
+                        await fetchPresets(); message(`Preset renamed to ${next}.`);
                     } catch (error) { message(error.message, true); }
                 };
                 remove.onclick = async () => {
@@ -230,7 +254,7 @@ export function createPresetsSection(ctx) {
                             if (!confirm(`Replace preset “${payload.name}”?`)) return;
                             payload.overwrite = true; await post(PRESET_BASE, payload);
                         }
-                        search.value = ''; await fetchPresets(); select.value = payload.name; drawGallery(); message(`Preset saved: ${payload.name}`);
+                        pendingPreset = payload.name; search.value = ''; await fetchPresets(); message(`Preset saved: ${payload.name}`);
                     } catch (error) { message(error.message, true); }
                     finally { save.disabled = false; }
                 };

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const files = ['core.test.mjs', 'queue.test.mjs', 'extension.test.mjs'];
+const files = ['core.test.mjs', 'queue.test.mjs', 'extension.test.mjs', 'viewer.test.mjs'];
 
 let failed = 0;
 for (const file of files) {

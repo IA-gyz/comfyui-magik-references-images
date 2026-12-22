@@ -74,7 +74,7 @@ app.registerExtension({
             titleInput.setAttribute('aria-label', 'Reference collection title');
             titleInput.className = 'title-input';
             titleInput.oninput = () => { titleField.value = titleInput.value; node.setDirtyCanvas(true, true); scheduleFit(); };
-            const view = createViewer();
+            const view = createViewer(fields);
             const mosaic = element('div', root); mosaic.className = 'output-mosaic'; mosaic.style.gridTemplateColumns = `repeat(${portCount === 9 ? 3 : portCount === 8 ? 4 : portCount},minmax(0,1fr))`;
             const outputTiles = outputs.map((_, i) => {
                 const tile = element('div', mosaic); tile.className = 'output-tile';
@@ -146,16 +146,16 @@ app.registerExtension({
             const exclusions = () => new Set(Array.isArray(node.properties?.magik_excluded_images) ? node.properties.magik_excluded_images : []);
             let cycleKey = '', cycleUsed = new Set();
             const resetCycle = () => { cycleKey = ''; cycleUsed = new Set(); };
-            const randomizeSelections = () => {
+            const randomizeSelections = (quiet = false) => {
                 const locked = readPins();
                 const free = outputs.map((_, i) => i).filter(i => !isPinned(i) && !linked(i));
-                if (!free.length) { message('All outputs are pinned or connected. Unpin or disconnect a slot to randomize it.'); return; }
+                if (!free.length) { if (!quiet) message('All outputs are pinned or connected. Unpin or disconnect a slot to randomize it.'); return false; }
                 const seen = new Set(locked.filter(Boolean));
                 const pool = fields.map((field, i) => ({path: field.value, index: i + 1})).filter(item => {
                     if (!item.path || seen.has(item.path) || exclusions().has(item.path)) return false;
                     seen.add(item.path); return true;
                 });
-                if (!pool.length) { message('No eligible images. Load images or include some cards in randomization.', true); return; }
+                if (!pool.length) { if (!quiet) message('No eligible images. Load images or include some cards in randomization.', true); return false; }
                 let chosen, nextUsed, nextKey;
                 if (node.properties?.magik_avoid_repeats === true) {
                     nextKey = JSON.stringify(pool.map(item => item.path).sort());
@@ -176,8 +176,9 @@ app.registerExtension({
                 changeSelections(next, {forceRecord: !!nextUsed});
                 if (nextUsed) { cycleUsed = nextUsed; cycleKey = nextKey; }
                 message(`Selected ${chosen.length} random image(s) without repetition.${outputs.some((_, i) => linked(i)) ? ' Connected inputs still override their matching outputs.' : ''}`);
+                return true;
             };
-            element('button', selectionRow, 'Randomize').onclick = randomizeSelections;
+            element('button', selectionRow, 'Randomize').onclick = () => randomizeSelections();
             node.properties ??= {};
             const queueRow = element('label', root); queueRow.className = 'row';
             const queueToggle = element('input', queueRow); queueToggle.type = 'checkbox';
@@ -213,7 +214,7 @@ app.registerExtension({
                         ('extra_references' in submitted.inputs && submitted.inputs.extra_references !== extra.value) ||
                         ('pinned_outputs' in submitted.inputs && submitted.inputs.pinned_outputs !== pinField.value);
                     if (stale) { message('Queued snapshot differs from the current collection. Its original selections were kept; queue again to randomize.', true); return; }
-                    randomizeSelections();
+                    randomizeSelections(true);
                     outputs.forEach((field, i) => { submitted.inputs[`output_${i + 1}`] = Number(field.value); });
                     const saved = prompt.workflow?.nodes?.find(item => String(item.id) === String(node.id));
                     if (saved) {
@@ -320,7 +321,7 @@ app.registerExtension({
                     pin.title = locked ? 'Unpin this output' : 'Pin this output'; pin.style.opacity = locked ? '1' : '0.45'; pin.style.background = locked ? '#8b691d' : '#343944';
                     const direct = linked(i);
                     const value = direct ? inputCaptures[i] : locked ? readPins()[i] : index >= 0 && index < fields.length ? fields[index].value : '';
-                    badge.textContent = `Output ${i + 1} — ${direct ? 'Input ' + (i + 1) : locked ? 'Pinned image' : index >= 0 ? 'Image ' + (index + 1) : 'Empty'}`;
+                    badge.textContent = `Output ${i + 1} — ${direct ? 'Input ' + (i + 1) : locked ? (value ? 'Pinned image' : 'Empty (pinned)') : index >= 0 ? 'Image ' + (index + 1) : 'Empty'}`;
                     cell.dataset.path = value || '';
                     if (value) {
                         const url = fullImage(value);
@@ -539,9 +540,11 @@ app.registerExtension({
                 try {
                     const data = await post(`${API_BASE}/folder`, {path: folderPath.value, limit: MAX_IMAGES - start});
                     if (removed) return;
-                    if (!data.images.length) { message(`No readable images found. Collection unchanged. ${(data.errors || []).join('\n')}`, true); return; }
-                    applyFolder(data.images, replacing, start);
-                    message(`Loaded ${data.images.length} image(s). ${data.skipped} skipped at limit. ${data.failed} failed. ${(data.errors || []).join('\n')}`, data.failed > 0);
+                    const images = data.images || [];
+                    const errors = (data.errors || []).slice(0, 3);
+                    if (!images.length) { message(`No readable images found. Collection unchanged. ${errors.join('\n')}`, true); return; }
+                    applyFolder(images, replacing, start);
+                    message(`Loaded ${images.length} image(s). ${data.skipped} skipped at limit. ${data.failed} failed. ${errors.join('\n')}`, data.failed > 0);
                 } catch (error) { message(error.message, true); }
                 finally { root.inert = false; loadFolder.textContent = 'Load Folder'; }
             }
@@ -614,7 +617,7 @@ app.registerExtension({
             // Favorites: a curated, ordered strip of presets that load with one click (shared by every Magik node).
             const presets = createPresetsSection({
                 root, node, portCount, fields, outputs, titleField, titleInput, descriptionField, descriptionInput,
-                setCount, refresh, persistUi, message, scheduleFit, readPins, inputCaptures, linked, isPinned,
+                setCount, refresh, persistUi, message, scheduleFit: () => scheduleFit(), readPins, inputCaptures, linked, isPinned,  // late-bound: the real scheduleFit is assigned below
                 exclusions, undoStack, redoStack, resetCycle, isRemoved: () => removed,
             });
 
