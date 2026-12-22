@@ -197,6 +197,9 @@ All under `/magik/references-images/`: `presets` (GET list, POST save), `presets
 
 ## Recent changes
 
+- **Fixed (audit):** the full-size viewer was dead code after the frontend modularization (every double-click threw a `ReferenceError`); malformed uploads and preset-database failures returned opaque 500s instead of JSON errors; renaming, saving or importing a preset persisted the stale selection; randomize-on-queue showed an error message it then contradicted by queueing anyway; a pinned empty output was badged "Pinned image".
+- **Changed (audit):** applying a preset now revalidates against the server — a preset renamed or deleted in another tab reports an error instead of applying stale cached data (applying requires the backend to be reachable); panel requests carry an explicit 120-second timeout; the server-folder status line caps its error list at three entries, matching the computer-folder path.
+
 - **Renamed:** the storage folders and the preset database directory to `magik_references_images` (an existing `magik_4_references_images` database is migrated on first start), and the HTTP route prefix to `/magik/references-images/`. Class IDs and the saved widget order are unchanged.
 - **Modularized frontend:** `web/references.js` is split into `presets.js`, `viewer.js`, `queue.js`, `util.js`, `core.js` and `styles.js`; behaviour is unchanged.
 - **Tests:** added the backend and frontend suites under `tests/` (see [Tests](#tests)).
